@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using Unity.Netcode;
 using UnityEngine.InputSystem;
@@ -5,7 +6,7 @@ using UnityEngine.InputSystem;
 public class ThirdPersonCamera : MonoBehaviour
 {
     [Header("Target")]
-    [SerializeField] private float targetHeight = 0.5f;   // above the hips
+    [SerializeField] private float targetHeight = 0.5f;
 
     [Header("Distance")]
     [SerializeField] private float distance = 4f;
@@ -14,8 +15,11 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float zoomStep = 0.5f;
     [SerializeField] private float zoomSmoothing = 10f;
 
+    [Header("Shoulder Offset")]
+    [SerializeField] private float shoulderOffset = 0.6f;
+
     [Header("First Person")]
-    [SerializeField] private float firstPersonHeight = 0.8f; // Height offset for first person view (closer to head)
+    [SerializeField] private float firstPersonHeight = 0.8f;
     private bool isFirstPerson = false;
 
     [Header("Rotation")]
@@ -50,20 +54,19 @@ public class ThirdPersonCamera : MonoBehaviour
 
         HandleViewToggle();
         HandleMouseLook();
+
         if (!isFirstPerson)
-        {
             HandleZoom();
-        }
+
         UpdateCameraPosition();
     }
 
     private void HandleViewToggle()
     {
-        var kb = Keyboard.current;
+        Keyboard kb = Keyboard.current;
+
         if (kb != null && kb.f5Key.wasPressedThisFrame)
-        {
             isFirstPerson = !isFirstPerson;
-        }
     }
 
     private void FindLocalPlayer()
@@ -82,8 +85,8 @@ public class ThirdPersonCamera : MonoBehaviour
 
         playerRoot = playerObject.transform;
 
-        // The root doesn't move with the active ragdoll, so follow the hips.
-        var ragdoll = playerObject.GetComponent<ActiveRagdoll>();
+        ActiveRagdoll ragdoll =
+            playerObject.GetComponent<ActiveRagdoll>();
 
         target = ragdoll != null
             ? ragdoll.Hips.transform
@@ -132,32 +135,44 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private void UpdateCameraPosition()
     {
-        float activeHeight = isFirstPerson ? firstPersonHeight : targetHeight;
-        Vector3 targetPosition = target.position + Vector3.up * activeHeight;
+        float activeHeight =
+            isFirstPerson ? firstPersonHeight : targetHeight;
 
-        Quaternion cameraRotation = Quaternion.Euler(pitch, yaw, 0f);
+        Vector3 targetPosition =
+            target.position + Vector3.up * activeHeight;
 
+        Quaternion cameraRotation =
+            Quaternion.Euler(pitch, yaw, 0f);
+
+        // First-person view remains unchanged.
         if (isFirstPerson)
         {
-            // In first person, snap directly to the target position without distance or collision checks
             currentDistance = 0f;
+
             transform.position = Vector3.SmoothDamp(
                 transform.position,
                 targetPosition,
                 ref currentVelocity,
                 positionSmoothTime
             );
+
             transform.rotation = cameraRotation;
             return;
         }
 
-        Vector3 backward = cameraRotation * Vector3.back;
+        // Move the camera to the character's right shoulder.
+        Vector3 shoulderPosition =
+            targetPosition +
+            cameraRotation * Vector3.right * shoulderOffset;
 
-        // Find the nearest obstacle behind the player (ignoring our own bones).
+        Vector3 backward =
+            cameraRotation * Vector3.back;
+
         float wanted = distance;
 
+        // Check for obstacles from the shifted shoulder position.
         RaycastHit[] hits = Physics.SphereCastAll(
-            targetPosition,
+            shoulderPosition,
             collisionRadius,
             backward,
             distance,
@@ -165,31 +180,40 @@ public class ThirdPersonCamera : MonoBehaviour
             QueryTriggerInteraction.Ignore
         );
 
-        foreach (var h in hits)
+        foreach (RaycastHit hit in hits)
         {
-            if (h.distance <= 0f)
-                continue;   // already overlapping at the start, ignore
-
-            if (playerRoot != null && h.transform.IsChildOf(playerRoot))
+            if (hit.distance <= 0f)
                 continue;
 
-            wanted = Mathf.Min(wanted, h.distance - collisionPadding);
+            if (playerRoot != null &&
+                hit.transform.IsChildOf(playerRoot))
+                continue;
+
+            wanted = Mathf.Min(
+                wanted,
+                hit.distance - collisionPadding
+            );
         }
 
         wanted = Mathf.Max(wanted, 0.5f);
 
-        // Snap in quickly when blocked, ease back out when clear.
         if (wanted < currentDistance)
+        {
             currentDistance = wanted;
+        }
         else
+        {
             currentDistance = Mathf.Lerp(
                 currentDistance,
                 wanted,
-                1f - Mathf.Exp(-zoomSmoothing * Time.deltaTime)
+                1f - Mathf.Exp(
+                    -zoomSmoothing * Time.deltaTime
+                )
             );
+        }
 
         Vector3 desiredPosition =
-            targetPosition + backward * currentDistance;
+            shoulderPosition + backward * currentDistance;
 
         transform.position = Vector3.SmoothDamp(
             transform.position,
@@ -198,6 +222,7 @@ public class ThirdPersonCamera : MonoBehaviour
             positionSmoothTime
         );
 
+        // Keep the camera direction and centre reticle aligned.
         transform.rotation = cameraRotation;
     }
 

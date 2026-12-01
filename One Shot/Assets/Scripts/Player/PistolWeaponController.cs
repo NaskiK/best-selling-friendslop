@@ -15,6 +15,11 @@ public class PistolWeaponController : NetworkBehaviour
     [SerializeField] private float shotCooldown = 0.6f;
     [SerializeField] private float maximumRange = 30f;
 
+    [Header("Shooting Effects")]
+    [SerializeField] private Transform muzzlePoint;
+    [SerializeField] private GameObject muzzleFlashPrefab;
+    [SerializeField] private GameObject hitEffectPrefab;
+
     [Header("References")]
     [SerializeField] private Camera playerCamera;
 
@@ -133,7 +138,6 @@ public class PistolWeaponController : NetworkBehaviour
         if (Time.time < nextServerShotTime)
             return;
 
-        // Validate the supplied camera position and direction.
         if (Vector3.Distance(cameraPosition, transform.position) > 10f)
             return;
 
@@ -142,6 +146,15 @@ public class PistolWeaponController : NetworkBehaviour
             return;
 
         nextServerShotTime = Time.time + shotCooldown;
+
+        // Show the muzzle effect to every connected player.
+        if (muzzlePoint != null)
+        {
+            PlayMuzzleFlashClientRpc(
+                muzzlePoint.position,
+                muzzlePoint.rotation
+            );
+        }
 
         ProcessEnergyShot(
             cameraPosition,
@@ -172,7 +185,12 @@ public class PistolWeaponController : NetworkBehaviour
             if (hit.transform.IsChildOf(transform))
                 continue;
 
-            // The first object hit blocks the shot.
+            // Display an impact effect at the first object hit.
+            PlayHitEffectClientRpc(
+                hit.point,
+                Quaternion.LookRotation(hit.normal)
+            );
+
             EnemyHealth enemy =
                 hit.collider.GetComponentInParent<EnemyHealth>();
 
@@ -185,8 +203,67 @@ public class PistolWeaponController : NetworkBehaviour
                 );
             }
 
+            // The first object blocks the shot.
             break;
         }
+    }
+
+    [ClientRpc]
+    private void PlayMuzzleFlashClientRpc(
+        Vector3 position,
+        Quaternion rotation)
+    {
+        if (muzzleFlashPrefab == null)
+            return;
+
+        SpawnEffect(muzzleFlashPrefab, position, rotation);
+    }
+
+    [ClientRpc]
+    private void PlayHitEffectClientRpc(
+        Vector3 position,
+        Quaternion rotation)
+    {
+        if (hitEffectPrefab == null)
+            return;
+
+        SpawnEffect(hitEffectPrefab, position, rotation);
+    }
+
+    private void SpawnEffect(
+        GameObject effectPrefab,
+        Vector3 position,
+        Quaternion rotation)
+    {
+        GameObject effect = Instantiate(
+            effectPrefab,
+            position,
+            rotation
+        );
+
+        // Automatically clean up the effect after its particles finish.
+        ParticleSystem[] particleSystems =
+            effect.GetComponentsInChildren<ParticleSystem>();
+
+        float longestDuration = 0f;
+
+        foreach (ParticleSystem particle in particleSystems)
+        {
+            var main = particle.main;
+
+            float duration =
+                main.duration + main.startLifetime.constantMax;
+
+            longestDuration = Mathf.Max(
+                longestDuration,
+                duration
+            );
+        }
+
+        Destroy(
+            effect,
+            Mathf.Max(longestDuration + 0.5f, 2f)
+        );
     }
 
     private void OnEquippedChanged(bool previous, bool current)
